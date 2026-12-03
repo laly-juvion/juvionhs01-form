@@ -641,7 +641,7 @@ def build_figure(points: list[dict], days: list[int], participants: list[str],
         text.set_color(theme["text_muted"])
     fig.add_artist(legend)
 
-    fig.suptitle(title or "Change vs. before JuvionHS-001, by form section",
+    fig.suptitle(title or "Change vs. before JHS-6, by form section",
                  color=theme["text_primary"], fontsize=15, fontweight="bold",
                  x=0.5, y=0.985)
     subtitle = ("One dot per participant per assessment point, over the summary "
@@ -1683,7 +1683,7 @@ def render_html(points: list[dict], days: list[int], visible_days: list[int],
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Satisfaction by form section — JuvionHS-001</title>
+<title>Satisfaction by form section — JHS-6</title>
 <style>{HTML_STYLE}
 {participant_color_css(participants)}</style>
 </head>
@@ -1691,7 +1691,7 @@ def render_html(points: list[dict], days: list[int], visible_days: list[int],
 <a class="skip" href="#data-table">Skip to the data table</a>
 <div class="wrap">
 <header>
-  <h1>Change vs. before JuvionHS-001, by form section</h1>
+  <h1>Change vs. before JHS-6, by form section</h1>
   <p class="sub">One dot per participant per assessment point, over the summary
   of everyone who answered that day, on the questionnaire's change scale with a
   reference line at 0 (no change). Sections built from several questions are

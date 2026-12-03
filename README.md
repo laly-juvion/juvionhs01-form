@@ -1,6 +1,6 @@
-# JuvionHS-001 follow-up form
+# JHS-6 follow-up form
 
-This repository holds two things for the JuvionHS-001 study:
+This repository holds two things for the JHS-6 study:
 
 1. **The participant follow-up form**, a single web page that participants fill in at each assessment point.
 2. **The plotting script**, which turns the exported answers into charts for the study team.
