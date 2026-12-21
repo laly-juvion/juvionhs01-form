@@ -35,14 +35,14 @@ Then open http://localhost:8000.
 [scripts/plot_satisfaction.py](scripts/plot_satisfaction.py) reads the exported answers and draws, for each of the four sections, how every participant's answers change over the assessment points. It writes:
 
 - an **interactive HTML page** with an "average change over time" overview, one dot per participant, group box plots and means, and filters to show or hide participants and assessment points. It has light and dark themes and a data table.
-- **PNG images** for reports and slides, either all four sections together or one per section.
+- **PNG images** for reports and slides, either all four sections together or one per section. Both the dot plots and the "average change over time" line plots are saved; the line plots have `_trend` in their file name. `refresh_plots.cmd` stops the line plot images at Day 28 (`--trend-until 28`). The HTML page also opens with only the days up to Day 28 ticked (`--page-until 28`); the later days can be ticked on the page.
 
 ### Updating the charts after a new export
 
 1. Export the answers from Formspree as a CSV.
 2. Save it as `form_answers/juvionhs01_satisfaction_form_answers.csv`, replacing the old one.
 3. Double-click [scripts/refresh_plots.cmd](scripts/refresh_plots.cmd).
-4. Open or refresh `form_answers/plots/satisfaction_by_section.html` in a browser.
+4. Open or refresh `form_answers/plots/JHS-6_FB_answers_from_participants.html` in a browser.
 
 The answers CSV and the `form_answers/plots/` folder are **not committed** (see [.gitignore](.gitignore)), because they contain participant data. They stay on your computer only.
 

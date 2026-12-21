@@ -52,8 +52,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CSV = REPO_ROOT / "form_answers" / "juvionhs01_satisfaction_form_answers.csv"
-DEFAULT_OUT = REPO_ROOT / "form_answers" / "plots" / "satisfaction_by_section.png"
-DEFAULT_OUT_HTML = REPO_ROOT / "form_answers" / "plots" / "satisfaction_by_section.html"
+DEFAULT_OUT = REPO_ROOT / "form_answers" / "plots" / "JHS-6_FB_answers_from_participants.png"
+DEFAULT_OUT_HTML = REPO_ROOT / "form_answers" / "plots" / "JHS-6_FB_answers_from_participants.html"
 
 # Main form sections -> the CSV columns that make them up (see index.html
 # SCALE_SECTIONS). Sections 3 (sleep) and 5 (coordination) are intentionally
@@ -476,6 +476,141 @@ def lay_out_group(group: list[dict], series: dict[str, dict]) -> list[tuple[dict
 
 
 # ---------------------------------------------------------------- static image
+
+def build_trend_figure(points: list[dict], days: list[int], theme_name: str,
+                       sections: list[tuple[str, list[str]]] | None = None):
+    """The page's "average change over time" overview as a static figure.
+
+    Mirrors drawTrend() in HTML_SCRIPT, in the same 600x200 units per panel so
+    the two stay comparable: group mean as a line, middle half as a band, and a
+    dashed continuation over days with fewer than MIN_N_MEAN answers. All
+    sections go on a 2x2 sheet; pass a single one for a standalone figure.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgba
+
+    theme = THEMES[theme_name]
+    dark = theme_name == "dark"
+    orange = "#f28a2e" if dark else "#ef7d1a"
+    band = to_rgba("#fa962b", 0.28 if dark else 0.22)
+    panels_spec = sections if sections is not None else SECTIONS
+    summaries = summaries_by_group(points)
+
+    tw, th, tl, tr, tt, tb = 600, 200, 46, 44, 36, 50
+    margin, gap_x, gap_y, head, name_h, foot = 24, 44, 22, 52, 30, 50
+    cols = 1 if len(panels_spec) == 1 else 2
+    rows = math.ceil(len(panels_spec) / cols)
+    if len(panels_spec) == 1:
+        head = 8
+    width = 2 * margin + cols * tw + (cols - 1) * gap_x
+    height = 2 * margin + head + rows * (name_h + th) + (rows - 1) * gap_y + foot
+
+    # 100 units to the inch, so one unit is 0.72 pt.
+    pt = 0.72
+    fig = plt.figure(figsize=(width / 100, height / 100))
+    fig.patch.set_facecolor(theme["surface"])
+
+    def label(ux, uy, text, size, **kwargs):
+        fig.text(ux / width, 1 - uy / height, text, fontsize=size * pt, **kwargs)
+
+    if len(panels_spec) > 1:
+        label(margin, margin + 20, "Average change over time", 26,
+              color=theme["text_primary"], fontweight="bold")
+
+    for index, (section_name, _) in enumerate(panels_spec):
+        row, col = divmod(index, cols)
+        left = margin + col * (tw + gap_x)
+        top = margin + head + row * (name_h + th + gap_y)
+        label(left, top + 18, section_name, 20,
+              color=theme["text_primary"], fontweight="bold")
+
+        ax = fig.add_axes((left / width, 1 - (top + name_h + th) / height,
+                           tw / width, th / height))
+        ax.set_xlim(0, tw)
+        ax.set_ylim(th, 0)
+        ax.axis("off")
+
+        def write(ux, uy, text, size, **kwargs):
+            kwargs.setdefault("color", theme["text_muted"])
+            kwargs.setdefault("ha", "center")
+            ax.text(ux, uy, text, fontsize=size * pt, va="baseline",
+                    clip_on=False, **kwargs)
+
+        steps = [(day, summaries[(section_name, day)]) for day in days
+                 if (section_name, day) in summaries]
+        if not steps:
+            write(tw / 2, th / 2, "not enough answers yet", 19)
+            continue
+
+        thin = [s["n"] < MIN_N_MEAN for _, s in steps]
+        lows = [s["q1"] if s["n"] >= MIN_N_BOX else s["mean"] for _, s in steps]
+        highs = [s["q3"] if s["n"] >= MIN_N_BOX else s["mean"] for _, s in steps]
+        lo, hi = min([0, *lows]), max([1, *highs])
+
+        def y(value):
+            return tt + (hi - value) / (hi - lo) * (th - tt - tb)
+
+        xs = [(tl + tw - tr) / 2] if len(steps) == 1 else [
+            tl + i * (tw - tl - tr) / (len(steps) - 1) for i in range(len(steps))]
+        ys = [y(s["mean"]) for _, s in steps]
+
+        for value in range(math.ceil(lo), math.floor(hi) + 1):
+            zero = value == 0
+            ax.plot([tl, tw - tr + 8], [y(value)] * 2,
+                    color=theme["text_muted"] if zero else theme["grid"],
+                    linewidth=1.5 * pt, linestyle=(0, (3.3, 2.7)) if zero else "-",
+                    zorder=1)
+            tick = "0" if zero else f"{'+' if value > 0 else chr(0x2212)}{abs(value)}"
+            write(tl - 12, y(value) + 6, tick, 19, ha="right")
+
+        run: list[int] = []
+        for i in range(len(steps) + 1):
+            if i < len(steps) and not thin[i]:
+                run.append(i)
+                continue
+            if run:
+                ax.fill_between([xs[k] for k in run], [y(lows[k]) for k in run],
+                                [y(highs[k]) for k in run], color=band,
+                                linewidth=0, zorder=2)
+                ax.plot([xs[k] for k in run], [ys[k] for k in run], color=orange,
+                        linewidth=5 * pt, solid_capstyle="round",
+                        solid_joinstyle="round", zorder=3)
+                run = []
+        for i in range(len(steps) - 1):
+            if thin[i] or thin[i + 1]:
+                ax.plot(xs[i:i + 2], ys[i:i + 2], color=orange, alpha=0.8,
+                        linewidth=3 * pt, linestyle=(0, (7 / 3, 2)), zorder=3)
+
+        peak = None
+        for i, (day, summary) in enumerate(steps):
+            ax.plot([xs[i]], [ys[i]], marker="o", markersize=12 * pt,
+                    markerfacecolor=theme["surface"], markeredgecolor=orange,
+                    markeredgewidth=(2.5 if thin[i] else 3.5) * pt,
+                    clip_on=False, zorder=4)
+            if thin[i]:
+                write(xs[i], ys[i] - 14, f"n={summary['n']}", 15, style="italic")
+            elif peak is None or summary["mean"] >= steps[peak][1]["mean"]:
+                peak = i
+            for line, part in enumerate(short_day_label(day).split(" ")):
+                stacked = " " in short_day_label(day)
+                write(xs[i], th - 24 + 20 * line if stacked else th - 14, part, 19)
+        if peak is not None:
+            write(xs[peak], ys[peak] - 14, f"{steps[peak][1]['mean']:+.1f}", 22,
+                  color=theme["text_primary"], fontweight="bold")
+
+    caption = "Line: group average. Band: middle half of answers."
+    names = {name for name, _ in panels_spec}
+    if any(not summary["show_mean"] for (name, day), summary in summaries.items()
+           if name in names and day in days):
+        # Two lines on a single panel, which is too narrow for one.
+        caption += ("\n" if len(panels_spec) == 1 else " ") + (
+            f"Dashed: fewer than {MIN_N_MEAN} answers, not a group average.")
+    label(margin, height - margin, caption, 14, color=theme["text_secondary"])
+    return fig
+
 
 def build_figure(points: list[dict], days: list[int], participants: list[str],
                  theme_name: str,
@@ -1683,7 +1818,7 @@ def render_html(points: list[dict], days: list[int], visible_days: list[int],
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Satisfaction by form section — JHS-6</title>
+<title>JHS-6_FB_answers_from_participants</title>
 <style>{HTML_STYLE}
 {participant_color_css(participants)}</style>
 </head>
@@ -1794,6 +1929,13 @@ def main() -> None:
     parser.add_argument("--per-section", action="store_true",
                         help="write one image per form section instead of one "
                              "image with all four side by side")
+    parser.add_argument("--trend-until", type=int, metavar="DAY",
+                        help="stop the line plot images at this day "
+                             "(included); other charts are unaffected")
+    parser.add_argument("--page-until", type=int, metavar="DAY",
+                        help="tick only the days up to this one (included) "
+                             "when the HTML page opens; later days can "
+                             "still be ticked there")
     parser.add_argument("--only-these-days", action="store_true",
                         help="leave every other assessment point out of the "
                              "HTML page's day filter as well")
@@ -1903,10 +2045,26 @@ def main() -> None:
             plt.close(figure)
             written.append(path)
 
+            # The matching line plot: JHS-6_FB_answers_from_participants_trend[_<section>].
+            trend_path = args.out.with_name(
+                f"{args.out.stem}_trend"
+                + (f"_{slugify(title)}" if title else "") + args.out.suffix)
+            trend_days = [day for day in shown
+                          if args.trend_until is None or day <= args.trend_until]
+            figure = build_trend_figure(shown_points, trend_days, args.theme,
+                                        sections=sections)
+            figure.savefig(trend_path, dpi=args.dpi,
+                           facecolor=figure.get_facecolor())
+            plt.close(figure)
+            written.append(trend_path)
+
     if args.format in ("html", "both"):
         args.out_html.parent.mkdir(parents=True, exist_ok=True)
         args.out_html.write_text(
-            render_html(points, offered, shown, participants, args.csv),
+            render_html(points, offered,
+                        [day for day in shown
+                         if args.page_until is None or day <= args.page_until],
+                        participants, args.csv),
             encoding="utf-8",
         )
         written.append(args.out_html)
