@@ -10,7 +10,7 @@ This repository holds two things for the JHS-6 study:
 - Live at **https://juvionhs01-form.vercel.app**
 - Source: [index.html](index.html), one self-contained page with its own styles and scripts. The logos are in [assets/](assets/).
 - The form is in French and English, with a language switch at the top.
-- Answers are sent to Formspree (`https://formspree.io/f/xgojnzok`). The study team exports them from there as a CSV.
+- Answers are sent to Formspree (`https://formspree.io/f/xgojnzok`). They are fetched from there every week, or exported by hand as a CSV (see [The charts](#the-charts)).
 - [Juvion_Feedback_Form_Baseline_J0_v2.docx](Juvion_Feedback_Form_Baseline_J0_v2.docx) is the original Word version of the questionnaire.
 
 What participants enter:
@@ -37,14 +37,36 @@ Then open http://localhost:8000.
 - an **interactive HTML page** with an "average change over time" overview, one dot per participant, group box plots and means, and filters to show or hide participants and assessment points. It has light and dark themes and a data table.
 - **PNG images** for reports and slides, either all four sections together or one per section. Both the dot plots and the "average change over time" line plots are saved; the line plots have `_trend` in their file name. `refresh_plots.cmd` stops the line plot images at Day 28 (`--trend-until 28`). The HTML page also opens with only the days up to Day 28 ticked (`--page-until 28`); the later days can be ticked on the page.
 
-### Updating the charts after a new export
+### Weekly automatic update
+
+[scripts/weekly_update.py](scripts/weekly_update.py) fetches all the answers from Formspree, replaces the CSV and redraws the charts with `refresh_plots.cmd`. Once set up, it runs every Monday at 11:30, or as soon as the computer is on again if it was off.
+
+**Set it up once per computer (Windows):**
+
+1. In Formspree, enable the API for this form and copy its **read-only** API key.
+2. Double-click [scripts/setup_weekly_update.cmd](scripts/setup_weekly_update.cmd) and paste the key when asked. Nothing appears while you paste.
+
+The setup stores the key, compares Formspree with the CSV on disk, runs a first update, then schedules the weekly run. It stops at the first step that fails, and then nothing is scheduled.
+
+**Good to know:**
+
+- The key is saved in your Windows user settings (`FORMSPREE_API_KEY`), never in this repository.
+- The result of the last run is in `form_answers/plots/weekly_update_status.json`. It holds counts and messages only, no answers.
+- Close the CSV in Excel before the update runs, otherwise it cannot be replaced.
+- Any edits made by hand in the CSV are lost at the next update. To fix a mistyped participant ID or leave someone out, use `--alias` or `--exclude` on the `OPTIONS` line of `refresh_plots.cmd` instead.
+- If Formspree has fewer submissions than the CSV, the update stops and keeps the CSV. If you deleted some on purpose, run `python scripts/weekly_update.py --allow-fewer` once.
+- If the charts cannot be redrawn, the previous CSV is put back.
+
+To run it at any time, use `python scripts/weekly_update.py`. To compare Formspree with the CSV without changing anything, add `--check`. To stop the weekly run, delete "Juvion JHS-6 weekly form update" in Windows Task Scheduler.
+
+### Updating the charts by hand
 
 1. Export the answers from Formspree as a CSV.
 2. Save it as `form_answers/juvionhs01_satisfaction_form_answers.csv`, replacing the old one.
 3. Double-click [scripts/refresh_plots.cmd](scripts/refresh_plots.cmd).
 4. Open or refresh `form_answers/plots/JHS-6_FB_answers_from_participants.html` in a browser.
 
-The answers CSV and the `form_answers/plots/` folder are **not committed** (see [.gitignore](.gitignore)), because they contain participant data. They stay on your computer only.
+The answers CSV and the `form_answers/plots/` folder are **not committed** (see [.gitignore](.gitignore)), because they contain participant data. The CSV, which includes names, stays on your computer. The HTML page is also uploaded to the company OneDrive. It shows each participant's answers under their ID, so share it only with people who are allowed to see them.
 
 ### Requirements
 
@@ -82,9 +104,11 @@ Useful options:
 ## Repository layout
 
 ```
-index.html                     the live form
-assets/                        logos used by the form
-scripts/plot_satisfaction.py   builds the charts
-scripts/refresh_plots.cmd      one-click chart refresh (Windows)
-form_answers/                  exported answers and generated charts (local only, not committed)
+index.html                        the live form
+assets/                           logos used by the form
+scripts/plot_satisfaction.py      builds the charts
+scripts/refresh_plots.cmd         one-click chart refresh (Windows)
+scripts/weekly_update.py          fetches the answers and redraws the charts
+scripts/setup_weekly_update.cmd   one-time setup of the weekly update (Windows)
+form_answers/                     exported answers and generated charts (not committed)
 ```
