@@ -226,15 +226,44 @@ def days_in_csv(csv_path: Path) -> list[int]:
     return sorted(day for day in found if day is not None)
 
 
-def section_score(row: dict, columns: list[str]) -> tuple[float, int] | None:
-    """Mean of the answered questions in a section, plus how many were answered."""
+def baselines(rows: list[dict], aliases: dict[str, str],
+              ) -> dict[tuple[str, str], float]:
+    """(participant, question) -> their Day 0 answer, where it was not 0.
+
+    Someone who already answers -2 on Day 0 is describing where they start, so
+    a later -1 is an improvement; in the same way, +2 followed by +1 is a
+    decline. A question answered 0 on Day 0 is not listed and stays as it is.
+    """
+    start: dict[tuple[str, str], float] = {}
+    for row in rows:
+        if parse_day(row.get("assessment_point", "")) != 0:
+            continue
+        pid = row["participant_id"].strip()
+        for _, columns in SECTIONS:
+            for column in columns:
+                try:
+                    value = float((row.get(column) or "").strip())
+                except ValueError:
+                    continue
+                if value:
+                    start[(aliases.get(pid, pid), column)] = value
+    return start
+
+
+def section_score(row: dict, columns: list[str],
+                  shifts: dict[str, float] | None = None,
+                  ) -> tuple[float, int] | None:
+    """Mean of the answered questions in a section, plus how many were answered.
+
+    `shifts` holds the Day 0 answer to subtract, for the questions that need it.
+    """
     values = []
     for column in columns:
         raw = (row.get(column) or "").strip()
         if raw == "":
             continue
         try:
-            values.append(float(raw))
+            values.append(float(raw) - (shifts or {}).get(column, 0.0))
         except ValueError:
             continue
     if not values:
@@ -264,8 +293,13 @@ def normalize_participant_id(raw: str) -> str:
     return "P" + body.replace("o", "0").replace("O", "0")
 
 
-def score_text(score: float, answered: int) -> str:
-    """'+1 slightly better' for a plain answer, '+1.67 (mean of 3)' for a mean."""
+def score_text(score: float, answered: int, original: float | None = None) -> str:
+    """'+1 slightly better' for a plain answer, '+1.67 (mean of 3)' for a mean.
+
+    `original` is the score before it was counted from Day 0, if it was.
+    """
+    if original is not None:
+        return f"{score:+.2f} counted from Day 0 (answered {original:+.2f})"
     if abs(score - round(score)) < 1e-9:
         step = int(round(score))
         return f"{step:+d} {SCALE_WORDS[step]}" if step else f"0 {SCALE_WORDS[0]}"
@@ -306,6 +340,8 @@ def dedupe_rows(rows: list[dict], rule: str) -> tuple[list[dict], list[dict]]:
 
 def load_points(csv_path: Path, days: list[int],
                 duplicates: str = "latest-submitted",
+                from_baseline: bool = False,
+                aliases: dict[str, str] | None = None,
                 ) -> tuple[list[dict], list[str], list[dict]]:
     """Return (points, participants, dropped duplicates) for the given days."""
     rows = read_rows(csv_path)
@@ -318,6 +354,8 @@ def load_points(csv_path: Path, days: list[int],
     # Follow-ups are already numbered apart, so only a fixed visit answered
     # twice can still meet itself here.
     rows, dropped = dedupe_rows(rows, duplicates)
+    aliases = aliases or {}
+    start = baselines(rows, aliases) if from_baseline else {}
     wanted = set(days)
     points: list[dict] = []
     participants: set[str] = set()
@@ -331,7 +369,10 @@ def load_points(csv_path: Path, days: list[int],
             continue
         participants.add(pid)
         for section_name, columns in SECTIONS:
-            scored = section_score(row, columns)
+            person = aliases.get(pid, pid)
+            shifts = {column: start[(person, column)] for column in columns
+                      if (person, column) in start}
+            scored = section_score(row, columns, shifts)
             if scored is None:
                 continue
             score, answered = scored
@@ -341,12 +382,39 @@ def load_points(csv_path: Path, days: list[int],
                 "section": section_name,
                 "score": score,
                 "answered": answered,
+                # The score as answered, only where it was counted from Day 0.
+                "original": section_score(row, columns)[0] if shifts else None,
                 "date": (row.get("date") or "").strip(),
             })
 
     return (points, sorted(participants, key=participant_sort_key),
             [row for row in dropped
              if parse_day(row.get("assessment_point", "")) in wanted])
+
+
+def scale_range(points: list[dict]) -> tuple[int, int]:
+    """Bottom and top of the vertical scale: -2 to +2, or wider when a score
+    counted from Day 0 goes past it (from -2 up to +2 is +4)."""
+    scores = [point["score"] for point in points] or [0]
+    return (min(-2, math.floor(min(scores) + 1e-9)),
+            max(2, math.ceil(max(scores) - 1e-9)))
+
+
+def shifted_people(points: list[dict], sections=None) -> list[str]:
+    """Participants with at least one score counted from Day 0."""
+    names = {name for name, _ in (sections or SECTIONS)}
+    return sorted({p["participant"] for p in points
+                   if p["original"] is not None and p["section"] in names},
+                  key=participant_sort_key)
+
+
+def shift_note(points: list[dict], sections=None) -> str:
+    """One sentence for a figure, or '' when nothing was counted from Day 0."""
+    count = len(shifted_people(points, sections))
+    if not count:
+        return ""
+    return (f"{count} participant{'s' if count > 1 else ''} did not start at 0: "
+            "those answers are counted from Day 0.")
 
 
 def index_points(points: list[dict]) -> dict[tuple[str, int, str], dict]:
@@ -608,6 +676,9 @@ def build_trend_figure(points: list[dict], days: list[int], theme_name: str,
         # Two lines on a single panel, which is too narrow for one.
         caption += ("\n" if len(panels_spec) == 1 else " ") + (
             f"Dashed: fewer than {MIN_N_MEAN} answers, not a group average.")
+    note = shift_note([p for p in points if p["day"] in days], panels_spec)
+    if note:
+        caption += ("\n" if len(panels_spec) == 1 else " ") + note
     label(margin, height - margin, caption, 14, color=theme["text_secondary"])
     return fig
 
@@ -661,10 +732,11 @@ def build_figure(points: list[dict], days: list[int], participants: list[str],
     diameter = max(5.0, min(9.0, spacing_pt - 1.0))
     area = diameter ** 2
 
+    low_value, top_value = scale_range(points)
     for ax, (section_name, _) in zip(axes, panels_spec):
         ax.set_facecolor(theme["surface"])
         ax.set_xlim(-0.62, len(days) - 0.38)
-        ax.set_ylim(-2.45, 2.45)
+        ax.set_ylim(low_value - 0.45, top_value + 0.45)
 
         ax.set_axisbelow(True)
         ax.yaxis.grid(True, color=theme["grid"], linewidth=1, zorder=0)
@@ -699,7 +771,7 @@ def build_figure(points: list[dict], days: list[int], participants: list[str],
         for index, day in enumerate(days):
             group = by_panel.get((section_name, day), [])
             if not group:
-                ax.text(index, -2.25, "no data yet", ha="center", va="center",
+                ax.text(index, low_value - 0.25, "no data yet", ha="center", va="center",
                         fontsize=8.5, style="italic",
                         color=theme["text_muted"], zorder=4)
                 continue
@@ -736,8 +808,10 @@ def build_figure(points: list[dict], days: list[int], participants: list[str],
                     zorder=3,
                 )
 
-    axes[0].set_yticks(sorted(SCALE_LABELS))
-    axes[0].set_yticklabels([SCALE_LABELS[value] for value in sorted(SCALE_LABELS)])
+    ticks = range(low_value, top_value + 1)
+    axes[0].set_yticks(ticks)
+    axes[0].set_yticklabels([SCALE_LABELS.get(value, f"{value:+d}")
+                             for value in ticks])
 
     present = [pid for pid in participants
                if any(point["participant"] == pid for point in points)]
@@ -782,6 +856,9 @@ def build_figure(points: list[dict], days: list[int], participants: list[str],
     subtitle = ("One dot per participant per assessment point, over the summary "
                 f"of everyone who answered that day (mean from {MIN_N_MEAN} "
                 f"answers, box and whiskers from {MIN_N_BOX}).")
+    note = shift_note(points, panels_spec)
+    if note:
+        subtitle += " " + note
     if len(panels_spec) == 1:
         # Narrow figure: break the line by hand so it keeps a margin.
         subtitle = "\n".join(textwrap.wrap(subtitle, 62))
@@ -790,7 +867,8 @@ def build_figure(points: list[dict], days: list[int], participants: list[str],
 
     # A narrow figure wraps the subtitle onto a second line; leave room for it,
     # and for however many rows the participant legend needed.
-    top = 0.915 if len(panels_spec) > 1 else 0.875
+    top = 0.915 if len(panels_spec) > 1 else 0.9575 - 0.0275 * (
+        subtitle.count("\n") + 1)
     bottom = 0.115 + 0.040 * (legend_rows - 1)
     fig.tight_layout(rect=(0.005, bottom, 0.995, top))
     return fig
@@ -807,8 +885,8 @@ PAD_L, PAD_R, PAD_T, PAD_B = 34.0, 14.0, 12.0, 34.0
 PLOT_H = VB_H - PAD_T - PAD_B
 
 
-def _y(value: float) -> float:
-    return PAD_T + (2.0 - value) / 4.0 * PLOT_H
+def _y(value: float, low: int, top: int) -> float:
+    return PAD_T + (top - value) / (top - low) * PLOT_H
 
 
 def _marker_path_d(shape: str) -> str:
@@ -930,12 +1008,16 @@ def render_panel_svg(section_name: str, days: list[int], series: dict[str, dict]
     radius = max(4.0, min(6.0, spacing / 2 - 0.4))
 
     parts: list[str] = []
+    low_value, top_value = scale_range(
+        [p for group in by_panel.values() for p in group])
 
     # Recessive grid, then the emphasised zero reference line.
-    for value in (2, 1, -1, -2):
+    for value in range(top_value, low_value - 1, -1):
+        if value == 0:
+            continue
         parts.append(
             f'<line class="grid" x1="{PAD_L:.1f}" x2="{PAD_L + plot_w:.1f}" '
-            f'y1="{_y(value):.2f}" y2="{_y(value):.2f}"/>'
+            f'y1="{_y(value, low_value, top_value):.2f}" y2="{_y(value, low_value, top_value):.2f}"/>'
         )
     for index in range(1, len(days)):
         x = PAD_L + index * group_width
@@ -943,13 +1025,13 @@ def render_panel_svg(section_name: str, days: list[int], series: dict[str, dict]
                      f'y1="{PAD_T:.1f}" y2="{PAD_T + PLOT_H:.1f}"/>')
     parts.append(
         f'<line class="zero" x1="{PAD_L:.1f}" x2="{PAD_L + plot_w:.1f}" '
-        f'y1="{_y(0):.2f}" y2="{_y(0):.2f}"/>'
+        f'y1="{_y(0, low_value, top_value):.2f}" y2="{_y(0, low_value, top_value):.2f}"/>'
     )
 
-    for value in (2, 1, 0, -1, -2):
-        label = {2: "+2", 1: "+1", 0: "0", -1: "−1", -2: "−2"}[value]
+    for value in range(top_value, low_value - 1, -1):
+        label = f"{value:+d}".replace("-", "−") if value else "0"
         parts.append(
-            f'<text class="y-tick" x="{PAD_L - 8:.1f}" y="{_y(value) + 3.4:.2f}" '
+            f'<text class="y-tick" x="{PAD_L - 8:.1f}" y="{_y(value, low_value, top_value) + 3.4:.2f}" '
             f'text-anchor="end">{label}</text>'
         )
 
@@ -962,7 +1044,7 @@ def render_panel_svg(section_name: str, days: list[int], series: dict[str, dict]
         group = by_panel.get((section_name, day), [])
         if not group:
             parts.append(
-                f'<text class="empty" x="{cx:.2f}" y="{_y(-2) - 4:.2f}" '
+                f'<text class="empty" x="{cx:.2f}" y="{_y(low_value, low_value, top_value) - 4:.2f}" '
                 f'text-anchor="middle">no data yet</text>'
             )
             continue
@@ -973,16 +1055,16 @@ def render_panel_svg(section_name: str, days: list[int], series: dict[str, dict]
         summary_tip = f"{day_label(day)} · {section_name}: {summary_text(summary)}"
         box_w, cap_w = BOX_SPAN * group_width, CAP_SPAN * group_width
         if summary["show_box"]:
-            top, bottom = _y(summary["q3"]), _y(summary["q1"])
+            top, bottom = _y(summary["q3"], low_value, top_value), _y(summary["q1"], low_value, top_value)
             parts.append(
                 f'<line class="whisker" x1="{cx:.2f}" x2="{cx:.2f}" '
-                f'y1="{_y(summary["high"]):.2f}" y2="{_y(summary["low"]):.2f}"/>'
+                f'y1="{_y(summary["high"], low_value, top_value):.2f}" y2="{_y(summary["low"], low_value, top_value):.2f}"/>'
             )
             for value in (summary["high"], summary["low"]):
                 parts.append(
                     f'<line class="whisker" x1="{cx - cap_w / 2:.2f}" '
                     f'x2="{cx + cap_w / 2:.2f}" '
-                    f'y1="{_y(value):.2f}" y2="{_y(value):.2f}"/>'
+                    f'y1="{_y(value, low_value, top_value):.2f}" y2="{_y(value, low_value, top_value):.2f}"/>'
                 )
             parts.append(
                 f'<rect class="box" x="{cx - box_w / 2:.2f}" y="{top:.2f}" '
@@ -993,7 +1075,7 @@ def render_panel_svg(section_name: str, days: list[int], series: dict[str, dict]
             parts.append(
                 f'<line class="mean" x1="{cx - box_w / 2:.2f}" '
                 f'x2="{cx + box_w / 2:.2f}" '
-                f'y1="{_y(summary["mean"]):.2f}" y2="{_y(summary["mean"]):.2f}" '
+                f'y1="{_y(summary["mean"], low_value, top_value):.2f}" y2="{_y(summary["mean"], low_value, top_value):.2f}" '
                 f'data-tip="{html.escape(summary_tip, quote=True)}"/>'
             )
 
@@ -1001,9 +1083,9 @@ def render_panel_svg(section_name: str, days: list[int], series: dict[str, dict]
             pid = point["participant"]
             style = series[pid]
             x = cx + offset * group_width
-            y = _y(point["score"])
+            y = _y(point["score"], low_value, top_value)
             label = (f'{pid} · {section_name} · {day_label(day)}: '
-                     f'{score_text(point["score"], point["answered"])}')
+                     f'{score_text(point["score"], point["answered"], point["original"])}')
             escaped = html.escape(label, quote=True)
             parts.append(marker_element(
                 style["shape"], x, y, radius,
@@ -1042,13 +1124,14 @@ def build_payload(points: list[dict], days: list[int], participants: list[str],
         "points": [
             [point["participant"], point["day"], point["section"],
              round(point["score"], 6), point["answered"],
-             score_text(point["score"], point["answered"])]
+             score_text(point["score"], point["answered"], point["original"])]
             for point in points
         ],
         "geom": {
             "vbW": vb_w, "vbH": VB_H, "padL": PAD_L, "padR": PAD_R,
             "padT": PAD_T, "plotH": PLOT_H, "slotSpan": SLOT_SPAN,
             "boxSpan": BOX_SPAN, "capSpan": CAP_SPAN,
+            "low": scale_range(points)[0], "top": scale_range(points)[1],
             "minMean": MIN_N_MEAN, "minBox": MIN_N_BOX, "busiest": busiest,
         },
     }
@@ -1083,7 +1166,7 @@ def render_tables(points: list[dict], days: list[int], participants: list[str],
                     has_value = True
                     cells.append(
                         f'<td{attrs}>'
-                        f'{html.escape(score_text(point["score"], point["answered"]))}</td>'
+                        f'{html.escape(score_text(point["score"], point["answered"], point["original"]))}</td>'
                     )
             if has_value:
                 swatch = legend_swatch(series[pid]["shape"], series[pid]["css_color"])
@@ -1423,7 +1506,7 @@ HTML_SCRIPT = """
   }
   function yOf(value) {
     var g = plot.geom;
-    return g.padT + (2 - value) / 4 * g.plotH;
+    return g.padT + (g.top - value) / (g.top - g.low) * g.plotH;
   }
   function quantile(sorted, fraction) {
     if (sorted.length === 1) { return sorted[0]; }
@@ -1465,7 +1548,10 @@ HTML_SCRIPT = """
     var radius = Math.max(4, Math.min(6, spacing / 2 - 0.4));
     var out = [];
 
-    [2, 1, -1, -2].forEach(function (value) {
+    var ticks = [];
+    for (var tick = g.top; tick >= g.low; tick--) { ticks.push(tick); }
+    ticks.forEach(function (value) {
+      if (value === 0) { return; }
       out.push('<line class="grid" x1="' + g.padL + '" x2="' + (g.padL + plotW) +
                '" y1="' + yOf(value) + '" y2="' + yOf(value) + '"/>');
     });
@@ -1476,12 +1562,12 @@ HTML_SCRIPT = """
     }
     out.push('<line class="zero" x1="' + g.padL + '" x2="' + (g.padL + plotW) +
              '" y1="' + yOf(0) + '" y2="' + yOf(0) + '"/>');
-    [[2, '+2'], [1, '+1'], [0, '0'], [-1, '\\u22121'], [-2, '\\u22122']]
-      .forEach(function (pair) {
-        out.push('<text class="y-tick" x="' + (g.padL - 8) + '" y="' +
-                 (yOf(pair[0]) + 3.4) + '" text-anchor="end">' + pair[1] +
-                 '</text>');
-      });
+    ticks.forEach(function (value) {
+      var sign = value > 0 ? '+' : value < 0 ? '\\u2212' : '';
+      out.push('<text class="y-tick" x="' + (g.padL - 8) + '" y="' +
+               (yOf(value) + 3.4) + '" text-anchor="end">' + sign +
+               Math.abs(value) + '</text>');
+    });
 
     days.forEach(function (day, index) {
       var cx = g.padL + (index + 0.5) * groupWidth;
@@ -1492,7 +1578,7 @@ HTML_SCRIPT = """
         return p[2] === section && p[1] === day;
       });
       if (!group.length) {
-        out.push('<text class="empty" x="' + cx + '" y="' + (yOf(-2) - 4) +
+        out.push('<text class="empty" x="' + cx + '" y="' + (yOf(g.low) - 4) +
                  '" text-anchor="middle">no data yet</text>');
         return;
       }
@@ -1813,6 +1899,14 @@ def render_html(points: list[dict], days: list[int], visible_days: list[int],
                       "the column is kept so the timeline stays comparable, and "
                       "can be dropped in the assessment point filter.")
 
+    people = shifted_people(points)
+    shift_text = ""
+    if people:
+        shift_text = (" Questions a participant did not answer with 0 on Day 0 "
+                      "are counted from that Day 0 answer, so improvement shows "
+                      f"above 0 and decline below it (applies to {html.escape(', '.join(people))}); all "
+                      "other answers are shown as given.")
+
     return f"""<!doctype html>
 <html lang="en" data-theme="light">
 <head>
@@ -1830,7 +1924,7 @@ def render_html(points: list[dict], days: list[int], visible_days: list[int],
   <p class="sub">One dot per participant per assessment point, over the summary
   of everyone who answered that day, on the questionnaire's change scale with a
   reference line at 0 (no change). Sections built from several questions are
-  shown as the mean of the answers given.{empty_note}</p>
+  shown as the mean of the answers given.{shift_text}{empty_note}</p>
   <p class="meta">{shown_count} section scores shown from {shown_people}
   participants; {len(points)} in the export across all
   {len(days)} assessment points · source
@@ -1929,6 +2023,10 @@ def main() -> None:
     parser.add_argument("--per-section", action="store_true",
                         help="write one image per form section instead of one "
                              "image with all four side by side")
+    parser.add_argument("--from-baseline", action="store_true",
+                        help="where a participant did not answer a question "
+                             "with 0 on day 0, count their answers to it from "
+                             "that day 0 answer")
     parser.add_argument("--trend-until", type=int, metavar="DAY",
                         help="stop the line plot images at this day "
                              "(included); other charts are unaffected")
@@ -1963,23 +2061,26 @@ def main() -> None:
     # drawn on load, so a day can be added without re-running the script.
     offered = shown if args.only_these_days else sorted(set(shown) | set(in_csv))
 
-    points, participants, duplicates = load_points(args.csv, offered,
-                                                  args.duplicates)
-    for row in duplicates:
-        print(f"  duplicate dropped: {row['participant_id'].strip()} "
-              f"{day_label(parse_day(row['assessment_point'])).lower()}, "
-              f"visit {row['date']}, submitted {row['_date'][:16]}")
-
     aliases: dict[str, str] = {}
     for pair in args.alias:
         wrong, _, right = pair.partition("=")
         if not wrong or not right:
             sys.exit(f"--alias wants WRONG=RIGHT, got {pair!r}")
         aliases[wrong] = right
+    points, participants, duplicates = load_points(args.csv, offered,
+                                                  args.duplicates,
+                                                  args.from_baseline, aliases)
+    for row in duplicates:
+        print(f"  duplicate dropped: {row['participant_id'].strip()} "
+              f"{day_label(parse_day(row['assessment_point'])).lower()}, "
+              f"visit {row['date']}, submitted {row['_date'][:16]}")
+
     stray = set(aliases) - set(participants)
     if stray:
-        sys.exit("--alias names ids that are not in the export: "
-                 + ", ".join(sorted(stray)))
+        # Not an error: the typo may have been corrected at the source, and that
+        # must not stop the unattended weekly update.
+        print("  --alias not needed, id not in the export: "
+              + ", ".join(sorted(stray)))
     if aliases:
         collisions = [
             (wrong, right, day) for wrong, right in aliases.items()

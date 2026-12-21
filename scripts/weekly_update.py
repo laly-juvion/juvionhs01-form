@@ -153,12 +153,29 @@ def flatten(value, name: str, out: dict[str, str]) -> None:
         out[name] = "" if value is None else str(value)
 
 
+def fix_visit_date(row: dict[str, str]) -> None:
+    """Use the day the form was received when the visit date cannot be right.
+
+    Some participants enter their birth date as the visit date. Any date more than
+    a year before the form was received is treated the same way. Formspree keeps
+    the original.
+    """
+    try:
+        received = dt.date.fromisoformat(row.get("_date", "")[:10])
+        visit = dt.date.fromisoformat(row.get("date", "").strip())
+    except ValueError:
+        return
+    if (received - visit).days > 365:
+        row["date"] = received.isoformat()
+
+
 def to_rows(submissions: list[dict]) -> list[dict[str, str]]:
     rows = []
     for submission in submissions:
         row: dict[str, str] = {}
         for name, value in submission.items():
             flatten(value, name, row)
+        fix_visit_date(row)
         rows.append(row)
     return rows
 

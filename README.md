@@ -76,10 +76,12 @@ Python 3 with `matplotlib` (`pip install matplotlib`). The HTML page needs no ex
 
 The script never changes the CSV. It only decides what gets drawn:
 
-- **Participant IDs are normalized.** `52` becomes `P52`, and a letter `o` typed for a zero becomes `0` (`Poo` becomes `P00`).
+- **Participant IDs are normalized.** `52` becomes `P52`, and a letter `o` typed for a zero becomes `0` (`Poo` becomes `P00`). Other typos are merged with `--alias`; at the moment `P544` is counted as `P54`.
 - **Repeated answers** for the same participant and assessment point (Day 0 to Day 56) count once. The most recently submitted answer wins.
 - **Day 60+ follow-ups are not duplicates.** Each participant's Day 60+ answers are numbered by submission date as `Day 60+ #1`, `#2`, and so on.
 - **Excluded participants.** `refresh_plots.cmd` leaves out the test submission `Juvion-001` and participant `P01`. To change this, edit the `OPTIONS` line in that file.
+- **Starting points other than 0.** Some participants already answer −2, −1, +1 or +2 at Day 0. For those questions only, their Day 0 answer is subtracted from all their answers: Day 0 becomes 0, going from −2 to −1 counts as +1, and going from +2 to +1 counts as −1. Questions answered 0 at Day 0, and participants without a Day 0 answer, are not changed. The charts say when this applies, and the data table also shows the original score. To turn it off, remove `--from-baseline` from the `OPTIONS` line in `refresh_plots.cmd`.
+- **Birth date entered as visit date.** Some participants do this. The weekly update replaces any visit date more than a year before the form was received with the day it was received. The original stays in Formspree.
 - **Small groups.** A group mean is drawn only when at least 2 people answered, and a box plot only when at least 3 did. In the overview, points with a single answer appear as a dashed line marked `n=1`.
 
 ### Running the script by hand
@@ -97,6 +99,7 @@ Useful options:
 | `--days 14 28 42 56` or `--days all` | which assessment points are shown when the page opens |
 | `--exclude ID …` | leave participants out of the charts |
 | `--format png\|html\|both` | what to write |
+| `--from-baseline` | count answers from Day 0 where Day 0 was not 0 |
 | `--per-section` | one image per section instead of one with all four |
 | `--theme dark` | dark theme for the PNG (the HTML page has both) |
 | `--table` | also print the plotted values in the terminal |

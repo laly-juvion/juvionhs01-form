@@ -9,6 +9,10 @@ REM   --exclude Juvion-001    drop the test submission
 REM   --exclude ... P01       drop P01 from the charts (2026-09-21, per Laly)
 REM       - their answers stay in the CSV untouched; this only affects what
 REM         gets drawn. Remove "P01" from this line to bring them back.
+REM   --alias P544=P54        P544 is a typo for P54 (2026-12-21, per Laly)
+REM   --from-baseline         a question not answered with 0 on day 0 is
+REM                           counted from that answer, up or down
+REM                           (2026-12-21, per Laly)
 REM   --trend-until 28        line plot images stop at day 28 (included); the
 REM                           dot plot images keep every day
 REM   --page-until 28         the HTML page opens with days up to 28 ticked;
@@ -18,7 +22,7 @@ REM The Poo=P00 and 52=P52 aliases were removed 2026-09-07: the source data
 REM now uses the correct ids (P00, P52) directly, so folding them is no
 REM longer needed. If a similar typo shows up again, add it back here as
 REM --alias WRONG=RIGHT.
-set OPTIONS=--days all --exclude Juvion-001 P01 --trend-until 28 --page-until 28
+set OPTIONS=--days all --exclude Juvion-001 P01 --alias P544=P54 --from-baseline --trend-until 28 --page-until 28
 
 cd /d "%~dp0.."
 
