@@ -18,6 +18,7 @@ What participants enter:
 - **Participant ID**: the `P` is fixed, and they type 2 or 3 digits (for example `07` or `128`).
 - **Assessment point**: Baseline (Day 0), Day 7, 14, 21, 28, 42, 56, or Follow-up (Day 60+).
 - Name, date, sex, and whether 10 or fewer sticks remain.
+  The date is the date of the assessment. The form refuses dates in the future or more than 6 months old, which stops birth dates entered by mistake.
 - For each of the four sections (Movement & Mobility, Energy & Fatigue, Strength & Muscle Endurance, Mood & Well-being), how things changed, on a scale from −2 (much worse) to +2 (much better).
 
 ### Changing the form

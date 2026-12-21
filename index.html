@@ -559,8 +559,9 @@ input[type="range"]::-moz-range-thumb {
     </div>
     <div class="field-grid-2 field-row-inline">
       <div class="field-group" style="max-width: 200px;">
-        <label class="field-label" for="date" data-i18n="date_label">Date</label>
-        <input type="date" id="date" name="date" required>
+        <label class="field-label" for="date" data-i18n="date_label">Date de cette évaluation</label>
+        <input type="date" id="date" name="date" required aria-describedby="date_hint">
+        <p class="field-hint" id="date_hint" style="margin: 6px 0 0;" data-i18n="date_hint">Pas votre date de naissance</p>
       </div>
       <div class="field-group">
         <p class="field-label" id="sticks_low_label" data-i18n="sticks_low_label">Sticks restants ≤ 10 ?</p>
@@ -805,7 +806,10 @@ const i18n = {
     sa_section: "A — INFORMATIONS PARTICIPANT",
     participant_id_label: "Code participant", participant_id_hint: "2 ou 3 chiffres, ex. 07 ou 128",
     participant_name_label: "Nom (facultatif)",
-    date_label: "Date", age_group_label: "Tranche d'âge",
+    date_label: "Date de cette évaluation", date_hint: "Pas votre date de naissance",
+    date_future: "Cette date est dans le futur. Indiquez la date de cette évaluation.",
+    date_too_old: "Cette date est trop ancienne. Indiquez la date de cette évaluation, pas votre date de naissance.",
+    age_group_label: "Tranche d'âge",
     sticks_low_label: "Sticks restants ≤ 10 ?", sticks_yes: "Oui", sticks_no: "Non",
     age_opt_under30: "< 30 ans", age_opt_30_44: "30–44 ans", age_opt_45_59: "45–59 ans",
     age_opt_60_74: "60–74 ans", age_opt_75plus: "75 ans et +",
@@ -886,7 +890,10 @@ const i18n = {
     sa_section: "A — PARTICIPANT INFORMATION",
     participant_id_label: "Participant ID", participant_id_hint: "2 or 3 digits, e.g. 07 or 128",
     participant_name_label: "Name (optional)",
-    date_label: "Date", age_group_label: "Age group",
+    date_label: "Date of this assessment", date_hint: "Not your date of birth",
+    date_future: "This date is in the future. Enter the date of this assessment.",
+    date_too_old: "This date is too long ago. Enter the date of this assessment, not your date of birth.",
+    age_group_label: "Age group",
     sticks_low_label: "Sticks remaining ≤ 10?", sticks_yes: "Yes", sticks_no: "No",
     age_opt_under30: "Under 30", age_opt_30_44: "30–44", age_opt_45_59: "45–59",
     age_opt_60_74: "60–74", age_opt_75plus: "75 and over",
@@ -1097,6 +1104,24 @@ function setLang(lang) {
   });
 
   renderScaleSections();
+  checkVisitDate();                    // its message follows the language
+}
+
+// Participants sometimes enter their birth date. Some forms are filled in
+// months after the visit, so only dates older than this are refused.
+const VISIT_DATE_MAX_MONTHS = 6;
+
+function checkVisitDate() {
+  const input = document.getElementById('date');
+  const iso = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+    .map(n => String(n).padStart(2, '0')).join('-');
+  const now = new Date();              // read each time: the page may stay open overnight
+  input.max = iso(now);
+  input.min = iso(new Date(now.getFullYear(), now.getMonth() - VISIT_DATE_MAX_MONTHS, now.getDate()));
+  let message = '';
+  if (input.value && input.value > input.max) message = i18n[currentLang].date_future;
+  else if (input.value && input.value < input.min) message = i18n[currentLang].date_too_old;
+  input.setCustomValidity(message);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1115,6 +1140,10 @@ document.addEventListener('DOMContentLoaded', () => {
     participantId.value = digits ? `P${digits}` : '';
   };
   participantNum.addEventListener('input', syncParticipantId);
+
+  const visitDate = document.getElementById('date');
+  ['focus', 'input', 'change'].forEach(type => visitDate.addEventListener(type, checkVisitDate));
+  btn.addEventListener('click', checkVisitDate);   // runs before the browser validates
 
   form.addEventListener('submit', async e => {
     e.preventDefault();
